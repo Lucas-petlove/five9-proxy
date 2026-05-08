@@ -20,9 +20,30 @@
       align-items: center;
       justify-content: space-between;
       margin-bottom: 28px;
+      flex-wrap: wrap;
+      gap: 12px;
     }
 
     header h1 { font-size: 1.4rem; font-weight: 600; color: #f8fafc; }
+
+    .header-right {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+    }
+
+    #demo-btn {
+      font-size: 0.75rem;
+      padding: 5px 12px;
+      border-radius: 6px;
+      border: 1px solid #3d4168;
+      background: transparent;
+      color: #94a3b8;
+      cursor: pointer;
+      transition: all 0.2s;
+    }
+    #demo-btn:hover { background: #1e2130; color: #e2e8f0; }
+    #demo-btn.active { border-color: #6366f1; color: #818cf8; background: #1e1f3a; }
 
     #status {
       display: flex;
@@ -40,6 +61,18 @@
     }
     #dot.loading { background: #f59e0b; }
     #dot.error   { background: #ef4444; }
+
+    .demo-banner {
+      background: #1e1f3a;
+      border: 1px solid #4338ca;
+      border-radius: 8px;
+      padding: 10px 16px;
+      font-size: 0.8rem;
+      color: #818cf8;
+      margin-bottom: 20px;
+      display: none;
+    }
+    .demo-banner.visible { display: block; }
 
     .grid {
       display: grid;
@@ -68,7 +101,7 @@
       font-size: 1rem;
     }
 
-    .icon-five9  { background: #1d3f6e; }
+    .icon-five9   { background: #1d3f6e; }
     .icon-zendesk { background: #2d1f5e; }
 
     .card-header h2 { font-size: 0.95rem; font-weight: 600; color: #cbd5e1; }
@@ -109,7 +142,7 @@
     }
 
     @keyframes shimmer {
-      0% { background-position: 200% 0; }
+      0%   { background-position: 200% 0; }
       100% { background-position: -200% 0; }
     }
 
@@ -120,26 +153,40 @@
 
 <header>
   <h1>Dashboard Five9 + Zendesk</h1>
-  <div id="status">
-    <div id="dot" class="loading"></div>
-    <span id="last-update">Carregando...</span>
+  <div class="header-right">
+    <button id="demo-btn" onclick="toggleDemo()">Modo Demo</button>
+    <div id="status">
+      <div id="dot" class="loading"></div>
+      <span id="last-update">Carregando...</span>
+    </div>
   </div>
 </header>
 
-<div class="grid" id="grid">
-  <!-- Cards são criados pelo JS -->
+<div id="demo-banner" class="demo-banner">
+  Modo demo ativo — exibindo dados de exemplo. Configure o <code>.env</code> e desative para ver dados reais.
 </div>
+
+<div class="grid" id="grid"></div>
 
 <script>
 const REFRESH_MS = 30_000;
+let demoMode = false;
+let timer = null;
+
+function toggleDemo() {
+  demoMode = !demoMode;
+  document.getElementById('demo-btn').classList.toggle('active', demoMode);
+  document.getElementById('demo-banner').classList.toggle('visible', demoMode);
+  refresh();
+}
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 function colorForAgentState(state = '') {
   const s = state.toUpperCase();
-  if (s.includes('READY'))     return 'val-green';
+  if (s.includes('READY') && !s.includes('NOT')) return 'val-green';
   if (s.includes('ON_CALL') || s.includes('ONCALL')) return 'val-blue';
   if (s.includes('NOT_READY') || s.includes('NOTREADY')) return 'val-yellow';
-  if (s.includes('LOGOUT'))    return 'val-gray';
+  if (s.includes('LOGOUT')) return 'val-gray';
   return 'val-gray';
 }
 
@@ -154,8 +201,7 @@ function colorForTicketStatus(status = '') {
 }
 
 function statusLabel(s) {
-  const map = { new: 'Novo', open: 'Aberto', pending: 'Pendente', hold: 'Em espera', solved: 'Resolvido' };
-  return map[s] || s;
+  return { new: 'Novo', open: 'Aberto', pending: 'Pendente', hold: 'Em espera', solved: 'Resolvido' }[s] || s;
 }
 
 function card(icon, iconClass, title, contentHtml) {
@@ -183,9 +229,8 @@ function skeletonRows(n) {
   ).join('');
 }
 
-// ── Parse Five9 data ──────────────────────────────────────────────────────────
+// ── Parse ─────────────────────────────────────────────────────────────────────
 function parseAgents(data) {
-  // Five9 retorna lista de agentes com campo currentState ou stateName
   const agents = Array.isArray(data) ? data : (data?.data || data?.agents || []);
   const counts = {};
   for (const a of agents) {
@@ -205,22 +250,26 @@ function parseQueues(data) {
   return queues.slice(0, 8).map(q => {
     const name    = q.name || q.queueName || q.skillName || `Fila ${q.id || ''}`;
     const waiting = q.callsInQueue ?? q.waiting ?? q.queuedCalls ?? '—';
-    return row(name, waiting, waiting > 5 ? 'val-red' : waiting > 0 ? 'val-yellow' : 'val-green');
+    const color   = typeof waiting === 'number'
+      ? (waiting > 5 ? 'val-red' : waiting > 0 ? 'val-yellow' : 'val-green')
+      : '';
+    return row(name, waiting, color);
   }).join('');
 }
 
-// ── Parse Zendesk data ────────────────────────────────────────────────────────
 function parseTickets(data) {
   if (!Array.isArray(data)) return '<p class="error-msg">Sem dados de tickets</p>';
-  return data
-    .filter(t => t.status !== 'solved' || t.count > 0)
-    .map(t => row(statusLabel(t.status), t.count ?? '—', colorForTicketStatus(t.status)))
-    .join('');
+  return data.map(t => row(statusLabel(t.status), t.count ?? '—', colorForTicketStatus(t.status))).join('');
 }
 
 function parseViews(data) {
   if (!Array.isArray(data) || !data.length) return '<p class="error-msg">Sem views configuradas</p>';
-  return data.map(v => row(v.title, v.count ?? '—', v.count > 10 ? 'val-red' : v.count > 0 ? 'val-yellow' : 'val-green')).join('');
+  return data.map(v => {
+    const color = typeof v.count === 'number'
+      ? (v.count > 10 ? 'val-red' : v.count > 0 ? 'val-yellow' : 'val-green')
+      : '';
+    return row(v.title, v.count ?? '—', color);
+  }).join('');
 }
 
 // ── Render ────────────────────────────────────────────────────────────────────
@@ -256,17 +305,18 @@ function renderData(d) {
     card('📋', 'icon-zendesk','Zendesk — Views/Filas', viewsHtml);
 }
 
-// ── Fetch loop ─────────────────────────────────────────────────────────────────
+// ── Fetch ─────────────────────────────────────────────────────────────────────
 async function refresh() {
   const dot  = document.getElementById('dot');
   const span = document.getElementById('last-update');
   dot.className = 'loading';
 
+  const endpoint = demoMode ? '/dashboard/demo' : '/dashboard/data';
+
   try {
-    const res  = await fetch('/dashboard/data');
+    const res  = await fetch(endpoint);
     const data = await res.json();
     renderData(data);
-
     const t = new Date(data.timestamp);
     span.textContent = `Atualizado ${t.toLocaleTimeString('pt-BR')}`;
     dot.className = '';
@@ -274,11 +324,13 @@ async function refresh() {
     span.textContent = 'Erro ao carregar dados';
     dot.className = 'error';
   }
+
+  clearInterval(timer);
+  timer = setInterval(refresh, REFRESH_MS);
 }
 
 renderSkeleton();
 refresh();
-setInterval(refresh, REFRESH_MS);
 </script>
 </body>
 </html>

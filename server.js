@@ -141,6 +141,49 @@ app.get('/dashboard/data', async (req, res) => {
   });
 });
 
+// ── Demo data ─────────────────────────────────────────────────────────────────
+app.get('/dashboard/demo', (req, res) => {
+  res.json({
+    timestamp: new Date().toISOString(),
+    five9: {
+      agents: [
+        { currentState: 'READY',     name: 'Ana Lima' },
+        { currentState: 'READY',     name: 'Carlos Souza' },
+        { currentState: 'READY',     name: 'Mariana Costa' },
+        { currentState: 'ON_CALL',   name: 'Pedro Rocha' },
+        { currentState: 'ON_CALL',   name: 'Juliana Ferreira' },
+        { currentState: 'ON_CALL',   name: 'Rafael Mendes' },
+        { currentState: 'ON_CALL',   name: 'Camila Dias' },
+        { currentState: 'NOT_READY', name: 'Bruno Alves' },
+        { currentState: 'NOT_READY', name: 'Fernanda Reis' },
+        { currentState: 'LOGOUT',    name: 'Thiago Nunes' },
+      ],
+      queues: [
+        { name: 'Rede Credenciada',  callsInQueue: 3 },
+        { name: 'Autorizações',      callsInQueue: 7 },
+        { name: 'SAC Geral',         callsInQueue: 1 },
+        { name: 'Urgência',          callsInQueue: 0 },
+        { name: 'Reembolso',         callsInQueue: 2 },
+      ],
+    },
+    zendesk: {
+      tickets: [
+        { status: 'new',     count: 12 },
+        { status: 'open',    count: 47 },
+        { status: 'pending', count: 23 },
+        { status: 'hold',    count: 5  },
+        { status: 'solved',  count: 134 },
+      ],
+      views: [
+        { id: '1', title: 'Meus tickets abertos',       count: 8  },
+        { id: '2', title: 'Sem resposta há +24h',        count: 15 },
+        { id: '3', title: 'Escalonados',                 count: 3  },
+        { id: '4', title: 'Aguardando cliente',          count: 23 },
+      ],
+    },
+  });
+});
+
 // ── Frontend ──────────────────────────────────────────────────────────────────
 app.use(express.static(path.join(__dirname, 'public')));
 app.get('/', (req, res) => res.sendFile(path.join(__dirname, 'public', 'dashboard.html')));
