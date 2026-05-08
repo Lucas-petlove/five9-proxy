@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Dashboard Five9 + Zendesk</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      background: #0f1117;
+      color: #e2e8f0;
+      min-height: 100vh;
+      padding: 24px;
+    }
+
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 28px;
+    }
+
+    header h1 { font-size: 1.4rem; font-weight: 600; color: #f8fafc; }
+
+    #status {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 0.8rem;
+      color: #94a3b8;
+    }
+
+    #dot {
+      width: 8px; height: 8px;
+      border-radius: 50%;
+      background: #22c55e;
+      transition: background 0.3s;
+    }
+    #dot.loading { background: #f59e0b; }
+    #dot.error   { background: #ef4444; }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+      gap: 20px;
+    }
+
+    .card {
+      background: #1e2130;
+      border: 1px solid #2d3148;
+      border-radius: 12px;
+      padding: 20px;
+    }
+
+    .card-header {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 16px;
+    }
+
+    .card-header .icon {
+      width: 32px; height: 32px;
+      border-radius: 8px;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 1rem;
+    }
+
+    .icon-five9  { background: #1d3f6e; }
+    .icon-zendesk { background: #2d1f5e; }
+
+    .card-header h2 { font-size: 0.95rem; font-weight: 600; color: #cbd5e1; }
+
+    .metric-list { display: flex; flex-direction: column; gap: 10px; }
+
+    .metric-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 8px 12px;
+      background: #161826;
+      border-radius: 8px;
+    }
+
+    .metric-label { font-size: 0.85rem; color: #94a3b8; }
+
+    .metric-value {
+      font-size: 1.2rem;
+      font-weight: 700;
+      min-width: 40px;
+      text-align: right;
+    }
+
+    .val-green  { color: #4ade80; }
+    .val-yellow { color: #fbbf24; }
+    .val-red    { color: #f87171; }
+    .val-blue   { color: #60a5fa; }
+    .val-gray   { color: #64748b; }
+
+    .skeleton {
+      height: 14px;
+      background: linear-gradient(90deg, #2d3148 25%, #3d4168 50%, #2d3148 75%);
+      background-size: 200% 100%;
+      animation: shimmer 1.4s infinite;
+      border-radius: 4px;
+      width: 60%;
+    }
+
+    @keyframes shimmer {
+      0% { background-position: 200% 0; }
+      100% { background-position: -200% 0; }
+    }
+
+    .error-msg { color: #f87171; font-size: 0.8rem; padding: 6px 0; }
+  </style>
+</head>
+<body>
+
+<header>
+  <h1>Dashboard Five9 + Zendesk</h1>
+  <div id="status">
+    <div id="dot" class="loading"></div>
+    <span id="last-update">Carregando...</span>
+  </div>
+</header>
+
+<div class="grid" id="grid">
+  <!-- Cards são criados pelo JS -->
+</div>
+
+<script>
+const REFRESH_MS = 30_000;
+
+// ── Helpers ───────────────────────────────────────────────────────────────────
+function colorForAgentState(state = '') {
+  const s = state.toUpperCase();
+  if (s.includes('READY'))     return 'val-green';
+  if (s.includes('ON_CALL') || s.includes('ONCALL')) return 'val-blue';
+  if (s.includes('NOT_READY') || s.includes('NOTREADY')) return 'val-yellow';
+  if (s.includes('LOGOUT'))    return 'val-gray';
+  return 'val-gray';
+}
+
+function colorForTicketStatus(status = '') {
+  const s = status.toLowerCase();
+  if (s === 'open')    return 'val-red';
+  if (s === 'new')     return 'val-yellow';
+  if (s === 'pending') return 'val-yellow';
+  if (s === 'hold')    return 'val-gray';
+  if (s === 'solved')  return 'val-green';
+  return 'val-gray';
+}
+
+function statusLabel(s) {
+  const map = { new: 'Novo', open: 'Aberto', pending: 'Pendente', hold: 'Em espera', solved: 'Resolvido' };
+  return map[s] || s;
+}
+
+function card(icon, iconClass, title, contentHtml) {
+  return `
+    <div class="card">
+      <div class="card-header">
+        <div class="icon ${iconClass}">${icon}</div>
+        <h2>${title}</h2>
+      </div>
+      <div class="metric-list">${contentHtml}</div>
+    </div>`;
+}
+
+function row(label, value, colorClass = '') {
+  return `
+    <div class="metric-row">
+      <span class="metric-label">${label}</span>
+      <span class="metric-value ${colorClass}">${value ?? '—'}</span>
+    </div>`;
+}
+
+function skeletonRows(n) {
+  return Array.from({ length: n }, () =>
+    `<div class="metric-row"><span class="metric-label"><div class="skeleton"></div></span></div>`
+  ).join('');
+}
+
+// ── Parse Five9 data ──────────────────────────────────────────────────────────
+function parseAgents(data) {
+  // Five9 retorna lista de agentes com campo currentState ou stateName
+  const agents = Array.isArray(data) ? data : (data?.data || data?.agents || []);
+  const counts = {};
+  for (const a of agents) {
+    const state = a.currentState || a.state || a.agentState || 'Unknown';
+    counts[state] = (counts[state] || 0) + 1;
+  }
+  if (!Object.keys(counts).length) return '<p class="error-msg">Sem dados de agentes</p>';
+  return Object.entries(counts)
+    .sort((a, b) => b[1] - a[1])
+    .map(([state, count]) => row(state, count, colorForAgentState(state)))
+    .join('');
+}
+
+function parseQueues(data) {
+  const queues = Array.isArray(data) ? data : (data?.data || data?.acds || []);
+  if (!queues.length) return '<p class="error-msg">Sem dados de filas</p>';
+  return queues.slice(0, 8).map(q => {
+    const name    = q.name || q.queueName || q.skillName || `Fila ${q.id || ''}`;
+    const waiting = q.callsInQueue ?? q.waiting ?? q.queuedCalls ?? '—';
+    return row(name, waiting, waiting > 5 ? 'val-red' : waiting > 0 ? 'val-yellow' : 'val-green');
+  }).join('');
+}
+
+// ── Parse Zendesk data ────────────────────────────────────────────────────────
+function parseTickets(data) {
+  if (!Array.isArray(data)) return '<p class="error-msg">Sem dados de tickets</p>';
+  return data
+    .filter(t => t.status !== 'solved' || t.count > 0)
+    .map(t => row(statusLabel(t.status), t.count ?? '—', colorForTicketStatus(t.status)))
+    .join('');
+}
+
+function parseViews(data) {
+  if (!Array.isArray(data) || !data.length) return '<p class="error-msg">Sem views configuradas</p>';
+  return data.map(v => row(v.title, v.count ?? '—', v.count > 10 ? 'val-red' : v.count > 0 ? 'val-yellow' : 'val-green')).join('');
+}
+
+// ── Render ────────────────────────────────────────────────────────────────────
+function renderSkeleton() {
+  document.getElementById('grid').innerHTML =
+    card('📞', 'icon-five9',  'Five9 — Agentes',       skeletonRows(4)) +
+    card('📞', 'icon-five9',  'Five9 — Filas',         skeletonRows(4)) +
+    card('🎫', 'icon-zendesk','Zendesk — Tickets',     skeletonRows(5)) +
+    card('📋', 'icon-zendesk','Zendesk — Views/Filas', skeletonRows(4));
+}
+
+function renderData(d) {
+  const agentsHtml  = d.five9.agents?.error
+    ? `<p class="error-msg">${d.five9.agents.error}</p>`
+    : parseAgents(d.five9.agents);
+
+  const queuesHtml  = d.five9.queues?.error
+    ? `<p class="error-msg">${d.five9.queues.error}</p>`
+    : parseQueues(d.five9.queues);
+
+  const ticketsHtml = d.zendesk.tickets?.error
+    ? `<p class="error-msg">${d.zendesk.tickets.error}</p>`
+    : parseTickets(d.zendesk.tickets);
+
+  const viewsHtml   = d.zendesk.views?.error
+    ? `<p class="error-msg">${d.zendesk.views.error}</p>`
+    : parseViews(d.zendesk.views);
+
+  document.getElementById('grid').innerHTML =
+    card('📞', 'icon-five9',  'Five9 — Agentes',       agentsHtml)  +
+    card('📞', 'icon-five9',  'Five9 — Filas',         queuesHtml)  +
+    card('🎫', 'icon-zendesk','Zendesk — Tickets',     ticketsHtml) +
+    card('📋', 'icon-zendesk','Zendesk — Views/Filas', viewsHtml);
+}
+
+// ── Fetch loop ─────────────────────────────────────────────────────────────────
+async function refresh() {
+  const dot  = document.getElementById('dot');
+  const span = document.getElementById('last-update');
+  dot.className = 'loading';
+
+  try {
+    const res  = await fetch('/dashboard/data');
+    const data = await res.json();
+    renderData(data);
+
+    const t = new Date(data.timestamp);
+    span.textContent = `Atualizado ${t.toLocaleTimeString('pt-BR')}`;
+    dot.className = '';
+  } catch (e) {
+    span.textContent = 'Erro ao carregar dados';
+    dot.className = 'error';
+  }
+}
+
+renderSkeleton();
+refresh();
+setInterval(refresh, REFRESH_MS);
+</script>
+</body>
+</html>
